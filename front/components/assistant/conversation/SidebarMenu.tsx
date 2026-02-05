@@ -20,7 +20,6 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
-  FolderIcon,
   Label,
   ListCheckIcon,
   MagicIcon,
@@ -35,6 +34,8 @@ import {
   RobotIcon,
   SearchInput,
   SearchInputWithPopover,
+  SpaceClosedIcon,
+  SpaceOpenIcon,
   Spinner,
   Tabs,
   TabsList,
@@ -75,6 +76,7 @@ import { useHideTriggeredConversations } from "@app/hooks/useHideTriggeredConver
 import { useMarkAllConversationsAsRead } from "@app/hooks/useMarkAllConversationsAsRead";
 import { useSendNotification } from "@app/hooks/useNotification";
 import { useProjectsSectionCollapsed } from "@app/hooks/useProjectsSectionCollapsed";
+import { useSearchProjectConversations } from "@app/hooks/useSearchProjectConversations";
 import { useSearchProjects } from "@app/hooks/useSearchProjects";
 import { useYAMLUpload } from "@app/hooks/useYAMLUpload";
 import { CONVERSATIONS_UPDATED_EVENT } from "@app/lib/notifications/events";
@@ -111,41 +113,137 @@ type SearchItem =
       sId: string;
       label: string;
       time: string;
+      spaceName: string | null; // null = Private, string = project name
     }
   | {
       type: "project";
       sId: string;
       name: string;
+      description: string | null;
+      isRestricted: boolean;
+      isMember: boolean;
+    }
+  | {
+      type: "section-header";
+      title: string;
     };
 
 function getConversationSearchItems(
   conversations: ConversationWithoutContentType[],
-  titleFilter: string
+  titleFilter: string,
+  projectSearchResults: Array<
+    ConversationWithoutContentType & { spaceName: string }
+  >
 ): SearchItem[] {
   const lowerFilter = titleFilter.toLowerCase().trim();
-  const filtered = lowerFilter
-    ? conversations.filter((c) => c.title?.toLowerCase().includes(lowerFilter))
-    : conversations;
 
-  return filtered.slice(0, 10).map((c) => ({
-    type: "conversation" as const,
-    sId: c.sId,
-    label:
-      c.title ??
-      (moment(c.created).isSame(moment(), "day")
-        ? "New Conversation"
-        : `Conversation from ${new Date(c.created).toLocaleDateString()}`),
-    time: moment(c.updated).fromNow(),
-  }));
+  if (!lowerFilter) {
+    return conversations.slice(0, 10).map((c) => ({
+      type: "conversation" as const,
+      sId: c.sId,
+      label:
+        c.title ??
+        (moment(c.created).isSame(moment(), "day")
+          ? "New Conversation"
+          : `Conversation from ${new Date(c.created).toLocaleDateString()}`),
+      time: moment(c.updated).fromNow(),
+      spaceName: null,
+    }));
+  }
+
+  type ConversationSearchItem = Extract<SearchItem, { type: "conversation" }>;
+
+  const projectItems: ConversationSearchItem[] = projectSearchResults.map(
+    (c) => ({
+      type: "conversation" as const,
+      sId: c.sId,
+      label:
+        c.title ??
+        `Conversation from ${new Date(c.created).toLocaleDateString()}`,
+      time: moment(c.updated).fromNow(),
+      spaceName: c.spaceName,
+    })
+  );
+
+  const privateFiltered: ConversationSearchItem[] = conversations
+    .filter((c) => c.title?.toLowerCase().includes(lowerFilter))
+    .slice(0, 10)
+    .map((c) => ({
+      type: "conversation" as const,
+      sId: c.sId,
+      label:
+        c.title ??
+        `Conversation from ${new Date(c.created).toLocaleDateString()}`,
+      time: moment(c.updated).fromNow(),
+      spaceName: null,
+    }));
+
+  const merged: ConversationSearchItem[] = [
+    ...projectItems,
+    ...privateFiltered,
+  ];
+  const seen = new Set<string>();
+  return merged
+    .filter((item) => {
+      if (seen.has(item.sId)) {
+        return false;
+      }
+      seen.add(item.sId);
+      return true;
+    })
+    .slice(0, 10);
 }
 
 function getProjectSearchItems(
-  projects: Array<{ space: SpaceType; score: number }>
+  projects: Array<{ space: SpaceType; score: number; isMember: boolean }>,
+  titleFilter: string
 ): SearchItem[] {
-  return projects.map(({ space }) => ({
+  // When search is empty, group by membership
+  if (!titleFilter.trim()) {
+    const myProjects = projects.filter((p) => p.isMember);
+    const allProjects = projects.filter((p) => !p.isMember);
+
+    const items: SearchItem[] = [];
+
+    if (myProjects.length > 0) {
+      items.push({ type: "section-header", title: "My projects" });
+      items.push(
+        ...myProjects.map(({ space, isMember }) => ({
+          type: "project" as const,
+          sId: space.sId,
+          name: space.name,
+          description: space.description ?? null,
+          isRestricted: space.isRestricted,
+          isMember,
+        }))
+      );
+    }
+
+    if (allProjects.length > 0) {
+      items.push({ type: "section-header", title: "All projects" });
+      items.push(
+        ...allProjects.map(({ space, isMember }) => ({
+          type: "project" as const,
+          sId: space.sId,
+          name: space.name,
+          description: space.description ?? null,
+          isRestricted: space.isRestricted,
+          isMember,
+        }))
+      );
+    }
+
+    return items;
+  }
+
+  // When searching, show flat results
+  return projects.map(({ space, isMember }) => ({
     type: "project" as const,
     sId: space.sId,
     name: space.name,
+    description: space.description ?? null,
+    isRestricted: space.isRestricted,
+    isMember,
   }));
 }
 
@@ -156,6 +254,14 @@ function SearchResultItem({
   item: SearchItem;
   selected: boolean;
 }) {
+  if (item.type === "section-header") {
+    return (
+      <div className="px-3 py-2 text-xs font-medium text-muted-foreground dark:text-muted-foreground-night">
+        {item.title}
+      </div>
+    );
+  }
+
   if (item.type === "conversation") {
     return (
       <div
@@ -164,17 +270,24 @@ function SearchResultItem({
           selected && "bg-muted-background dark:bg-muted-background-night"
         )}
       >
-        <div className="flex flex-col gap-0.5">
-          <div className="truncate text-sm text-foreground dark:text-foreground-night">
-            {item.label}
-          </div>
-          <div className="text-xs text-muted-foreground dark:text-muted-foreground-night">
-            {item.time}
+        <div className="flex items-start gap-2">
+          <ChatBubbleBottomCenterTextIcon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground dark:text-muted-foreground-night" />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm text-foreground dark:text-foreground-night">
+              {item.label}
+            </div>
+            <div className="flex items-center gap-2 text-xs text-muted-foreground dark:text-muted-foreground-night">
+              <span>{item.spaceName ?? "Private"}</span>
+              <span>·</span>
+              <span>{item.time}</span>
+            </div>
           </div>
         </div>
       </div>
     );
   }
+
+  const ProjectIcon = item.isRestricted ? SpaceClosedIcon : SpaceOpenIcon;
 
   return (
     <div
@@ -183,10 +296,17 @@ function SearchResultItem({
         selected && "bg-muted-background dark:bg-muted-background-night"
       )}
     >
-      <div className="flex items-center gap-2">
-        <FolderIcon className="h-4 w-4 text-muted-foreground dark:text-muted-foreground-night" />
-        <div className="min-w-0 flex-1 truncate text-sm text-foreground dark:text-foreground-night">
-          {item.name}
+      <div className="flex items-start gap-2">
+        <ProjectIcon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground dark:text-muted-foreground-night" />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm text-foreground dark:text-foreground-night">
+            {item.name}
+          </div>
+          {item.description && (
+            <div className="truncate text-xs text-muted-foreground dark:text-muted-foreground-night">
+              {item.description}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -214,6 +334,8 @@ export function AgentSidebarMenu({ owner }: AgentSidebarMenuProps) {
   });
 
   const agentsSearchInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const lastPointerDownTimeMsRef = useRef(0);
   const [searchText, setSearchText] = useState("");
   const { agentConfigurations } = useUnifiedAgentConfigurations({
     workspaceId: owner.sId,
@@ -297,25 +419,81 @@ export function AgentSidebarMenu({ owner }: AgentSidebarMenuProps) {
     "conversations" | "projects"
   >("conversations");
 
+  const searchTabs = ["conversations", "projects"] as const;
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "k" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        e.stopPropagation();
+        searchInputRef.current?.focus();
+        setIsPopoverOpen(true);
+      }
+      if (isPopoverOpen && e.key === "Escape") {
+        e.preventDefault();
+        setIsPopoverOpen(false);
+        searchInputRef.current?.blur();
+      }
+      if (isPopoverOpen && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        e.preventDefault();
+        setActiveSearchTab((prev) => {
+          const currentIndex = searchTabs.indexOf(prev);
+          const delta = e.key === "ArrowRight" ? 1 : -1;
+          const nextIndex =
+            (currentIndex + delta + searchTabs.length) % searchTabs.length;
+          return searchTabs[nextIndex];
+        });
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isPopoverOpen]);
+
+  useEffect(() => {
+    const handlePointerDown = () => {
+      lastPointerDownTimeMsRef.current = Date.now();
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown, true);
+    };
+  }, []);
+
+  const handlePopoverOpenChange = useCallback((open: boolean) => {
+    if (!open) {
+      const timeSincePointerMs = Date.now() - lastPointerDownTimeMsRef.current;
+      if (timeSincePointerMs > 200) {
+        return;
+      }
+    }
+    setIsPopoverOpen(open);
+  }, []);
+
   const sidebarTitleFilter = hasSpaceConversations ? "" : titleFilter;
 
   const {
     projects: searchedProjects,
     isSearching: isSearchingProjects,
     isSearchError: isProjectSearchError,
-    setValue: setProjectSearchValue,
   } = useSearchProjects({
     workspaceId: owner.sId,
-    enabled: activeSearchTab === "projects" && hasSpaceConversations,
+    query: titleFilter,
+    enabled: isPopoverOpen && hasSpaceConversations,
   });
 
-  const handleSearchChange = useCallback(
-    (value: string) => {
-      setTitleFilter(value);
-      setProjectSearchValue(value);
-    },
-    [setProjectSearchValue]
-  );
+  const {
+    conversations: projectConversationSearchResults,
+    isSearching: isSearchingProjectConversations,
+  } = useSearchProjectConversations({
+    workspaceId: owner.sId,
+    query: titleFilter,
+    enabled: isPopoverOpen && hasSpaceConversations,
+  });
+
+  const handleSearchChange = useCallback((value: string) => {
+    setTitleFilter(value);
+  }, []);
 
   const { isUploading: isUploadingYAML, triggerYAMLUpload } = useYAMLUpload({
     owner,
@@ -528,6 +706,18 @@ export function AgentSidebarMenu({ owner }: AgentSidebarMenuProps) {
     sidebarTitleFilter,
   ]);
 
+  const conversationCount = useMemo(() => {
+    return getConversationSearchItems(
+      filteredConversations,
+      titleFilter,
+      projectConversationSearchResults
+    ).length;
+  }, [filteredConversations, titleFilter, projectConversationSearchResults]);
+
+  const projectCount = useMemo(() => {
+    return searchedProjects.length;
+  }, [searchedProjects]);
+
   const conversationsList = useMemo(() => {
     return (
       <NavigationListWithInbox
@@ -602,14 +792,15 @@ export function AgentSidebarMenu({ owner }: AgentSidebarMenuProps) {
             ) : (
               <div className="z-50 flex justify-end gap-2 p-2">
                 {hasSpaceConversations ? (
-                  <div className="flex-1 transition-all duration-200">
+                  <div className="flex-1">
                     <SearchInputWithPopover
+                      ref={searchInputRef}
                       name="search"
                       placeholder="Search"
                       value={titleFilter}
                       onChange={handleSearchChange}
                       open={isPopoverOpen}
-                      onOpenChange={setIsPopoverOpen}
+                      onOpenChange={handlePopoverOpenChange}
                       onFocus={() => {
                         setIsInputFocused(true);
                         setTimeout(() => setIsPopoverOpen(true), 10);
@@ -620,21 +811,25 @@ export function AgentSidebarMenu({ owner }: AgentSidebarMenuProps) {
                         activeSearchTab === "conversations"
                           ? getConversationSearchItems(
                               filteredConversations,
-                              titleFilter
+                              titleFilter,
+                              projectConversationSearchResults
                             )
-                          : getProjectSearchItems(searchedProjects)
+                          : getProjectSearchItems(searchedProjects, titleFilter)
                       }
                       isLoading={
-                        activeSearchTab === "projects" && isSearchingProjects
+                        activeSearchTab === "conversations"
+                          ? titleFilter.trim().length > 0 &&
+                            isSearchingProjectConversations
+                          : isSearchingProjects
                       }
                       stickyTopContent={
                         <Tabs
                           value={activeSearchTab}
-                          onValueChange={(v) =>
-                            setActiveSearchTab(
-                              v as "conversations" | "projects"
-                            )
-                          }
+                          onValueChange={(v) => {
+                            if (v === "conversations" || v === "projects") {
+                              setActiveSearchTab(v);
+                            }
+                          }}
                           className="w-full"
                         >
                           <TabsList className="w-full">
@@ -642,14 +837,70 @@ export function AgentSidebarMenu({ owner }: AgentSidebarMenuProps) {
                               value="conversations"
                               label="Conversations"
                               className="flex-1"
+                              isCounter={
+                                conversationCount > 0 &&
+                                !isSearchingProjectConversations
+                              }
+                              counterValue={
+                                conversationCount > 0 &&
+                                !isSearchingProjectConversations
+                                  ? String(conversationCount)
+                                  : undefined
+                              }
+                              disabled={
+                                !isSearchingProjectConversations &&
+                                conversationCount === 0 &&
+                                titleFilter.trim().length > 0
+                              }
                             />
                             <TabsTrigger
                               value="projects"
                               label="Projects"
                               className="flex-1"
+                              isCounter={
+                                projectCount > 0 && !isSearchingProjects
+                              }
+                              counterValue={
+                                projectCount > 0 && !isSearchingProjects
+                                  ? String(projectCount)
+                                  : undefined
+                              }
+                              disabled={
+                                !isSearchingProjects &&
+                                projectCount === 0 &&
+                                titleFilter.trim().length > 0
+                              }
                             />
                           </TabsList>
                         </Tabs>
+                      }
+                      stickyBottomContent={
+                        <div className="flex w-full items-center justify-center gap-3 text-xs text-muted-foreground">
+                          <span className="flex items-center gap-1">
+                            <kbd className="rounded border border-border bg-muted-background px-1 py-0.5 font-mono text-[10px]">
+                              ←
+                            </kbd>
+                            <kbd className="rounded border border-border bg-muted-background px-1 py-0.5 font-mono text-[10px]">
+                              →
+                            </kbd>
+                            <span>tabs</span>
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <kbd className="rounded border border-border bg-muted-background px-1 py-0.5 font-mono text-[10px]">
+                              ↑
+                            </kbd>
+                            <kbd className="rounded border border-border bg-muted-background px-1 py-0.5 font-mono text-[10px]">
+                              ↓
+                            </kbd>
+                            <span>navigate</span>
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <kbd className="rounded border border-border bg-muted-background px-1 py-0.5 font-mono text-[10px]">
+                              ↵
+                            </kbd>
+                            <span>select</span>
+                          </span>
+                        </div>
                       }
                       noResults={
                         activeSearchTab === "conversations"
@@ -658,13 +909,19 @@ export function AgentSidebarMenu({ owner }: AgentSidebarMenuProps) {
                             : "No conversations found."
                           : isProjectSearchError
                             ? "Failed to search projects."
-                            : "No projects found."
+                            : searchedProjects.length === 0
+                              ? "No projects found."
+                              : ""
                       }
                       renderItem={(item, selected) => (
                         <SearchResultItem item={item} selected={selected} />
                       )}
                       onItemSelect={(item) => {
+                        if (item.type === "section-header") {
+                          return;
+                        }
                         setTitleFilter("");
+                        setSidebarOpen(false);
                         if (item.type === "conversation") {
                           void router.push(
                             getConversationRoute(owner.sId, item.sId)
@@ -680,6 +937,7 @@ export function AgentSidebarMenu({ owner }: AgentSidebarMenuProps) {
                 ) : (
                   <div className="flex-1">
                     <SearchInput
+                      ref={searchInputRef}
                       name="search"
                       placeholder="Search"
                       value={titleFilter}
@@ -689,8 +947,10 @@ export function AgentSidebarMenu({ owner }: AgentSidebarMenuProps) {
                 )}
                 <div
                   className={cn(
-                    "flex gap-2 overflow-hidden transition-all duration-200",
-                    isSearchExpanded ? "w-0 opacity-0" : "w-auto opacity-100"
+                    "flex gap-2 overflow-hidden transition-all duration-[400ms]",
+                    isSearchExpanded
+                      ? "max-w-0 opacity-0"
+                      : "max-w-[140px] opacity-100"
                   )}
                 >
                   <Button

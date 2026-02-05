@@ -6,6 +6,7 @@ import { withSessionAuthenticationForWorkspace } from "@app/lib/api/auth_wrapper
 import { default as config } from "@app/lib/api/config";
 import { fetchProjectDataSourceView } from "@app/lib/api/projects";
 import type { Authenticator } from "@app/lib/auth";
+import { ProjectMetadataResource } from "@app/lib/resources/project_metadata_resource";
 import { SpaceResource } from "@app/lib/resources/space_resource";
 import { concurrentExecutor } from "@app/lib/utils/async_utils";
 import logger from "@app/logger/logger";
@@ -16,6 +17,7 @@ import { CoreAPI, dustManagedCredentials } from "@app/types";
 interface ProjectWithScore {
   space: SpaceType;
   score: number;
+  isMember: boolean;
 }
 
 export type SearchProjectsResponseBody = {
@@ -64,14 +66,33 @@ async function handler(
     return res.status(200).json({ projects: [] });
   }
 
+  // Fetch project metadata (descriptions) for all project spaces
+  const metadataResults = await concurrentExecutor(
+    projectSpaces,
+    async (space) => {
+      const metadata = await ProjectMetadataResource.fetchBySpace(auth, space);
+      return { spaceId: space.id, metadata };
+    },
+    { concurrency: 10 }
+  );
+  const metadataBySpaceId = new Map(
+    metadataResults
+      .filter((r) => r.metadata !== null)
+      .map((r) => [r.spaceId, r.metadata])
+  );
+
   // When query is empty, return all accessible projects sorted alphabetically
   if (!query.trim()) {
     const sortedProjects = [...projectSpaces].sort((a, b) =>
       a.name.localeCompare(b.name)
     );
     const limitedResults = sortedProjects.map((space) => ({
-      space: space.toJSON(),
+      space: {
+        ...space.toJSON(),
+        description: metadataBySpaceId.get(space.id)?.description ?? undefined,
+      },
       score: 1,
+      isMember: space.isMember(auth),
     }));
     return res.status(200).json({ projects: limitedResults });
   }
@@ -164,8 +185,13 @@ async function handler(
       const space = projectSpaces.find((s) => s.sId === spaceSId);
       if (space) {
         projectsWithScores.push({
-          space: space.toJSON(),
+          space: {
+            ...space.toJSON(),
+            description:
+              metadataBySpaceId.get(space.id)?.description ?? undefined,
+          },
           score,
+          isMember: space.isMember(auth),
         });
       }
     }

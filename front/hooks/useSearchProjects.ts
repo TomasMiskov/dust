@@ -1,8 +1,7 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Fetcher } from "swr";
 import useSWR from "swr";
 
-import { useDebounce } from "@app/hooks/useDebounce";
 import { emptyArray, fetcher } from "@app/lib/swr/swr";
 import type { SearchProjectsResponseBody } from "@app/pages/api/w/[wId]/spaces/search_projects";
 
@@ -11,23 +10,22 @@ type ProjectSearchResult = SearchProjectsResponseBody["projects"][number];
 interface UseSearchProjectsParams {
   workspaceId: string;
   enabled?: boolean;
-  initialSearchText?: string;
+  query?: string;
 }
 
 export function useSearchProjects({
   workspaceId,
   enabled = true,
-  initialSearchText = "",
+  query = "",
 }: UseSearchProjectsParams) {
-  const {
-    debouncedValue: debouncedQuery,
-    isDebouncing,
-    inputValue,
-    setValue,
-  } = useDebounce(initialSearchText, {
-    delay: 300,
-    minLength: 0,
-  });
+  const [debouncedQuery, setDebouncedQuery] = useState(query);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(query), 300);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const isDebouncing = query !== debouncedQuery;
 
   const shouldFetch = useMemo(() => {
     return !!(enabled && workspaceId);
@@ -53,7 +51,5 @@ export function useSearchProjects({
     isSearching: isLoading || isValidating || isDebouncing,
     isSearchError: error,
     searchQuery: debouncedQuery,
-    inputValue,
-    setValue,
   };
 }
