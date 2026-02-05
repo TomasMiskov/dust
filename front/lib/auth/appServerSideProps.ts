@@ -1,107 +1,149 @@
+import type { GetServerSidePropsContext } from "next";
 import type { ReactElement } from "react";
 
+import config from "@app/lib/api/config";
+import type { Authenticator } from "@app/lib/auth";
+import { getFeatureFlags } from "@app/lib/auth";
 import type { AuthContextValue } from "@app/lib/auth/AuthContext";
 import {
   withDefaultUserAuthPaywallWhitelisted,
   withDefaultUserAuthRequirements,
   withPublicAuthRequirements,
 } from "@app/lib/iam/session";
-
 // Type for page components with a getLayout function.
 export type AppPageWithLayout<P = object> = React.FC<P> & {
   getLayout?: (page: ReactElement, pageProps: AuthContextValue) => ReactElement;
 };
 
-export const appGetServerSideProps =
-  withDefaultUserAuthRequirements<AuthContextValue>(async (_context, auth) => {
+const redirectToDustSpa = async (
+  context: GetServerSidePropsContext,
+  auth: Authenticator
+) => {
+  const workspace = auth.getNonNullableWorkspace();
+  const featureFlags = await getFeatureFlags(workspace);
+
+  if (featureFlags.includes("dust_spa")) {
+    const destination = context.resolvedUrl;
     return {
-      props: {
-        workspace: auth.getNonNullableWorkspace(),
-        subscription: auth.getNonNullableSubscription(),
-        user: auth.getNonNullableUser().toJSON(),
-        isAdmin: auth.isAdmin(),
-        isBuilder: auth.isBuilder(),
+      redirect: {
+        destination: `${config.getAppUrl()}${destination}`,
+        permanent: true,
       },
     };
+  }
+
+  return null;
+};
+
+export const appGetServerSideProps =
+  withDefaultUserAuthRequirements<AuthContextValue>(async (context, auth) => {
+    const redirect = await redirectToDustSpa(context, auth);
+    return (
+      redirect ?? {
+        props: {
+          workspace: auth.getNonNullableWorkspace(),
+          subscription: auth.getNonNullableSubscription(),
+          user: auth.getNonNullableUser().toJSON(),
+          isAdmin: auth.isAdmin(),
+          isBuilder: auth.isBuilder(),
+        },
+      }
+    );
   });
 
 export const appGetServerSidePropsForBuilders =
-  withDefaultUserAuthRequirements<AuthContextValue>(async (_context, auth) => {
+  withDefaultUserAuthRequirements<AuthContextValue>(async (context, auth) => {
     if (!auth.isBuilder()) {
       return {
         notFound: true,
       };
     }
 
-    return {
-      props: {
-        workspace: auth.getNonNullableWorkspace(),
-        subscription: auth.getNonNullableSubscription(),
-        user: auth.getNonNullableUser().toJSON(),
-        isAdmin: auth.isAdmin(),
-        isBuilder: auth.isBuilder(),
-      },
-    };
+    const redirect = await redirectToDustSpa(context, auth);
+
+    return (
+      redirect ?? {
+        props: {
+          workspace: auth.getNonNullableWorkspace(),
+          subscription: auth.getNonNullableSubscription(),
+          user: auth.getNonNullableUser().toJSON(),
+          isAdmin: auth.isAdmin(),
+          isBuilder: auth.isBuilder(),
+        },
+      }
+    );
   });
 
 export const appGetServerSidePropsForAdmin =
-  withDefaultUserAuthRequirements<AuthContextValue>(async (_context, auth) => {
+  withDefaultUserAuthRequirements<AuthContextValue>(async (context, auth) => {
     if (!auth.isAdmin()) {
       return {
         notFound: true,
       };
     }
 
-    return {
-      props: {
-        workspace: auth.getNonNullableWorkspace(),
-        subscription: auth.getNonNullableSubscription(),
-        user: auth.getNonNullableUser().toJSON(),
-        isAdmin: auth.isAdmin(),
-        isBuilder: auth.isBuilder(),
-      },
-    };
+    const redirect = await redirectToDustSpa(context, auth);
+
+    return (
+      redirect ?? {
+        props: {
+          workspace: auth.getNonNullableWorkspace(),
+          subscription: auth.getNonNullableSubscription(),
+          user: auth.getNonNullableUser().toJSON(),
+          isAdmin: auth.isAdmin(),
+          isBuilder: auth.isBuilder(),
+        },
+      }
+    );
   });
 
 export const appGetServerSidePropsPaywallWhitelisted =
   withDefaultUserAuthPaywallWhitelisted<AuthContextValue>(
-    async (_context, auth) => {
+    async (context, auth) => {
       if (!auth.workspace() || !auth.isUser()) {
         return {
           notFound: true,
         };
       }
 
-      return {
-        props: {
-          workspace: auth.getNonNullableWorkspace(),
-          subscription: auth.getNonNullableSubscription(),
-          user: auth.getNonNullableUser().toJSON(),
-          isAdmin: auth.isAdmin(),
-          isBuilder: auth.isBuilder(),
-        },
-      };
+      const redirect = await redirectToDustSpa(context, auth);
+
+      return (
+        redirect ?? {
+          props: {
+            workspace: auth.getNonNullableWorkspace(),
+            subscription: auth.getNonNullableSubscription(),
+            user: auth.getNonNullableUser().toJSON(),
+            isAdmin: auth.isAdmin(),
+            isBuilder: auth.isBuilder(),
+          },
+        }
+      );
     }
   );
 
 export const appGetServerSidePropsPaywallWhitelistedForAdmin =
   withDefaultUserAuthPaywallWhitelisted<AuthContextValue>(
-    async (_context, auth) => {
+    async (context, auth) => {
       if (!auth.workspace() || !auth.isAdmin()) {
         return {
           notFound: true,
         };
       }
 
-      return {
-        props: {
-          workspace: auth.getNonNullableWorkspace(),
-          subscription: auth.getNonNullableSubscription(),
-          user: auth.getNonNullableUser().toJSON(),
-          isAdmin: auth.isAdmin(),
-          isBuilder: auth.isBuilder(),
-        },
-      };
+      const redirect = await redirectToDustSpa(context, auth);
+
+      return (
+        redirect ?? {
+          props: {
+            workspace: auth.getNonNullableWorkspace(),
+            subscription: auth.getNonNullableSubscription(),
+            user: auth.getNonNullableUser().toJSON(),
+            isAdmin: auth.isAdmin(),
+            isBuilder: auth.isBuilder(),
+          },
+        }
+      );
     }
   );
 
