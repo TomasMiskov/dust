@@ -2,7 +2,7 @@ import type { ChangeEvent } from "react";
 import { useState } from "react";
 
 import { useSendNotification } from "@app/hooks/useNotification";
-import { clientFetch } from "@app/lib/egress/client";
+import { clientFetch, getApiBaseUrl } from "@app/lib/egress/client";
 import { concurrentExecutor } from "@app/lib/utils/async_utils";
 import type { FileUploadRequestResponseBody } from "@app/pages/api/w/[wId]/files";
 import type { FileUploadedRequestResponseBody } from "@app/pages/api/w/[wId]/files/[fileId]";
@@ -237,10 +237,13 @@ export function useFileUploaderService({
         // Upload a file to the obtained URL.
         let uploadResult;
         try {
-          uploadResult = await clientFetch(file.uploadUrl, {
-            method: "POST",
-            body: formData,
-          });
+          uploadResult = await clientFetch(
+            `/api/w/${owner.sId}/files/${file.sId}`,
+            {
+              method: "POST",
+              body: formData,
+            }
+          );
         } catch (err) {
           console.error("Error uploading files:", err);
 
@@ -269,7 +272,7 @@ export function useFileUploaderService({
           ...fileBlob,
           fileId: file.sId,
           isUploading: false,
-          sourceUrl: fileUploaded.downloadUrl,
+          sourceUrl: `${getApiBaseUrl()}/api/w/${owner.sId}/files/${file.sId}`,
           publicUrl: file.publicUrl,
         });
       },
