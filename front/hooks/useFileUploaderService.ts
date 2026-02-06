@@ -5,7 +5,6 @@ import { useSendNotification } from "@app/hooks/useNotification";
 import { clientFetch, getApiBaseUrl } from "@app/lib/egress/client";
 import { concurrentExecutor } from "@app/lib/utils/async_utils";
 import type { FileUploadRequestResponseBody } from "@app/pages/api/w/[wId]/files";
-import type { FileUploadedRequestResponseBody } from "@app/pages/api/w/[wId]/files/[fileId]";
 import type {
   FileFormatCategory,
   FileUseCase,
@@ -265,8 +264,8 @@ export function useFileUploaderService({
           );
         }
 
-        const { file: fileUploaded } =
-          (await uploadResult.json()) as FileUploadedRequestResponseBody;
+        // Consume the response body to confirm the upload succeeded.
+        await uploadResult.json();
 
         return new Ok({
           ...fileBlob,
