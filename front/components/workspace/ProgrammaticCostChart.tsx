@@ -832,7 +832,7 @@ export function ProgrammaticCostChart({
   const currentBillingCycle = getBillingCycleFromDay(
     billingCycleStartDay,
     now,
-    false
+    true
   );
 
   const [selectedPeriod, setSelectedPeriod] = useState<string>(
